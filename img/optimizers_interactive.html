@@ -1,0 +1,150 @@
+<!-- Optimizer comparison widget (SGD, Momentum, RMSProp, Adam). Self-contained. -->
+<style>
+.opt{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1f2937;max-width:1100px;margin:auto;font-size:16px}
+.opt *{box-sizing:border-box}
+.opt-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.opt-card{border:2px solid var(--c);border-radius:10px;padding:8px 10px;background:#fff}
+.opt-card h4{margin:0 0 4px;color:var(--c);font-size:1.05em}
+.opt-f{font-family:ui-monospace,Menlo,monospace;font-size:.72em;line-height:1.5;min-height:6em;white-space:pre-wrap}
+.opt-row{display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:.78em;color:#6b7280}
+.opt button{border:0;border-radius:8px;padding:5px 12px;color:#fff;cursor:pointer;font-size:.85em}
+.opt-card button{background:var(--c)}
+.opt-hp{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px;font-size:.8em}
+.opt-hp label{display:flex;align-items:center;gap:3px;font-family:ui-monospace,Menlo,monospace}
+.opt-hp input{width:64px;padding:2px 4px;border:1px solid var(--c);border-radius:5px;font-size:.95em}
+.opt-main{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}
+.opt-main>div{flex:1 1 380px;border:1px solid #e5e7eb;border-radius:12px;background:#fff;padding:6px}
+.opt canvas{width:100%;height:auto;display:block;touch-action:none}
+.opt-t{font-size:.8em;color:#6b7280;text-align:center}
+.opt-ctl{display:flex;gap:10px;justify-content:center;margin-top:10px}
+.opt-ctl{align-items:center;flex-wrap:wrap;font-size:.85em}
+.opt-ctl input{width:70px;padding:3px 5px;border:1px solid #9ca3af;border-radius:5px}
+.opt-ctl button{background:#2563eb;padding:7px 20px;font-size:.95em}
+.opt-ctl button.g{background:#6b7280}
+</style>
+
+<div class="opt" id="optdemo">
+  <div class="opt-cards" id="optC"></div>
+  <div class="opt-main">
+    <div><canvas id="optS" width="640" height="460"></canvas><div class="opt-t">Loss surface L(θ₁, θ₂) · drag to rotate · ● = start</div></div>
+    <div><canvas id="optL" width="640" height="460"></canvas><div class="opt-t">Loss vs. iteration</div></div>
+  </div>
+  <div class="opt-ctl"><label>max iter <input type="number" id="optN" value="300" min="1" step="50"></label>
+ <label>speed (steps/s) <input type="number" id="optV" value="8" min="1" step="2"></label>
+ <button id="optAll">▶ Run all</button><button class="g" id="optRst">⟲ Reset</button></div>
+</div>
+
+<script>
+(function(){
+const root=document.getElementById('optdemo');
+root.addEventListener('keydown',e=>e.stopPropagation());
+const $=id=>document.getElementById(id);
+// ---- non-convex loss: ill-conditioned bowl + ripples (many local minima)
+let N=300, SPS=8; // max iterations, steps per second
+const L=(x,y)=>0.05*x*x+0.3*y*y+0.25*(1-Math.cos(3*x)*Math.cos(3*y));
+const G=(x,y)=>[0.1*x+0.75*Math.sin(3*x)*Math.cos(3*y), 0.6*y+0.75*Math.cos(3*x)*Math.sin(3*y)];
+const START=[-2.5,2.2], R=3, ZS=0.9;
+const algos=[
+ {name:'SGD',c:'#2563eb',f:'θ ← θ − η·g\n\ng = ∇L(θ)',
+  hp:[['lr','η',0.05,0.01]],
+  init:()=>({}),step(s,p,g,P){return [p[0]-P.lr*g[0],p[1]-P.lr*g[1]];}},
+ {name:'Momentum',c:'#16a34a',f:'v ← β·v + g\nθ ← θ − η·v',
+  hp:[['lr','η',0.02,0.005],['beta','β',0.9,0.05]],
+  init:()=>({v:[0,0]}),step(s,p,g,P){s.v=[P.beta*s.v[0]+g[0],P.beta*s.v[1]+g[1]];return [p[0]-P.lr*s.v[0],p[1]-P.lr*s.v[1]];}},
+ {name:'RMSProp',c:'#d97706',f:'s ← ρ·s + (1−ρ)·g²\nθ ← θ − η·g / (√s + ε)',
+  hp:[['lr','η',0.05,0.01],['rho','ρ',0.9,0.05],['eps','ε',1e-8,1e-8]],
+  init:()=>({s:[0,0]}),step(s,p,g,P){s.s=s.s.map((v,i)=>P.rho*v+(1-P.rho)*g[i]*g[i]);return p.map((v,i)=>v-P.lr*g[i]/(Math.sqrt(s.s[i])+P.eps));}},
+ {name:'Adam',c:'#9333ea',f:'m ← β₁m + (1−β₁)g\nv ← β₂v + (1−β₂)g²\nm̂=m/(1−β₁ᵗ), v̂=v/(1−β₂ᵗ)\nθ ← θ − η·m̂/(√v̂+ε)',
+  hp:[['lr','η',0.08,0.01],['b1','β₁',0.9,0.05],['b2','β₂',0.999,0.001],['eps','ε',1e-8,1e-8]],
+  init:()=>({m:[0,0],v:[0,0],t:0}),step(s,p,g,P){s.t++;
+    s.m=s.m.map((v,i)=>P.b1*v+(1-P.b1)*g[i]);s.v=s.v.map((v,i)=>P.b2*v+(1-P.b2)*g[i]*g[i]);
+    const c1=1-Math.pow(P.b1,s.t),c2=1-Math.pow(P.b2,s.t);
+    return p.map((v,i)=>v-P.lr*(s.m[i]/c1)/(Math.sqrt(s.v[i]/c2)+P.eps));}}
+];
+algos.forEach(a=>{a.P={};a.hp.forEach(h=>a.P[h[0]]=h[2]);});
+algos.forEach(a=>{a.btn=null;a.run=false;});
+function reset(a){a.p=START.slice();a.s=a.init();a.h=[[START[0],START[1],L(...START)]];a.run=false;}
+algos.forEach(reset);
+// ---- cards
+$('optC').innerHTML=algos.map((a,i)=>`<div class="opt-card" style="--c:${a.c}"><h4>${a.name}</h4>
+ <div class="opt-f">${a.f}</div>
+ <div class="opt-hp">${a.hp.map(h=>`<label>${h[1]}=<input type="number" data-i="${i}" data-k="${h[0]}" value="${h[2]}" step="${h[3]}"></label>`).join('')}</div>
+ <div class="opt-row"><span id="optI${i}"></span><button data-i="${i}">▶ Run</button></div></div>`).join('');
+const info=()=>algos.forEach((a,i)=>$('optI'+i).textContent=`iter ${a.h.length-1} · L = ${a.h[a.h.length-1][2].toFixed(3)}`);
+// ---- 3D drawing
+const cs=$('optS'),cx=cs.getContext('2d'),cl=$('optL'),cc=cl.getContext('2d');
+let yaw=0.7,pit=0.95;
+function proj(x,y,z,W,H){
+  const a=Math.cos(yaw),b=Math.sin(yaw),x1=x*a-y*b,y1=x*b+y*a;
+  const sc=W/(2*R*1.55);
+  return [W/2+sc*x1, H*0.62-sc*(z*Math.cos(pit)+y1*Math.sin(pit)), y1*Math.cos(pit)-z*Math.sin(pit)];
+}
+const M=36, grid=[];
+for(let i=0;i<=M;i++){grid.push([]);for(let j=0;j<=M;j++){const x=-R+2*R*i/M,y=-R+2*R*j/M;grid[i].push([x,y,L(x,y)]);}}
+const LMAX=3.7;
+function drawS(){
+  const W=cs.width,H=cs.height;cx.clearRect(0,0,W,H);
+  const q=[];
+  for(let i=0;i<M;i++)for(let j=0;j<M;j++){
+    const c=[grid[i][j],grid[i+1][j],grid[i+1][j+1],grid[i][j+1]].map(p=>proj(p[0],p[1],p[2]*ZS,W,H));
+    const zz=(grid[i][j][2]+grid[i+1][j+1][2])/2;
+    q.push({c,d:(c[0][2]+c[1][2]+c[2][2]+c[3][2])/4,z:zz});
+  }
+  q.sort((a,b)=>b.d-a.d);
+  q.forEach(o=>{const t=Math.min(1,o.z/LMAX);
+    cx.fillStyle=`hsl(${225-200*t},60%,${80-28*t}%)`;cx.strokeStyle='rgba(60,60,80,.18)';
+    cx.beginPath();o.c.forEach((p,k)=>k?cx.lineTo(p[0],p[1]):cx.moveTo(p[0],p[1]));cx.closePath();cx.fill();cx.stroke();});
+  // start marker
+  const s0=proj(START[0],START[1],L(...START)*ZS+0.05,W,H);
+  cx.fillStyle='#111';cx.beginPath();cx.arc(s0[0],s0[1],6,0,7);cx.fill();
+  algos.forEach(a=>{
+    cx.strokeStyle=a.c;cx.lineWidth=3;cx.beginPath();
+    a.h.forEach((p,k)=>{const q=proj(p[0],p[1],p[2]*ZS+0.06,W,H);k?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]);});
+    cx.stroke();
+    const e=a.h[a.h.length-1],q2=proj(e[0],e[1],e[2]*ZS+0.06,W,H);
+    cx.fillStyle=a.c;cx.strokeStyle='#fff';cx.lineWidth=2;cx.beginPath();cx.arc(q2[0],q2[1],8,0,7);cx.fill();cx.stroke();
+  });
+  cx.lineWidth=1;
+}
+function drawL(){
+  const W=cl.width,H=cl.height,m=44;cc.clearRect(0,0,W,H);
+  const ymax=L(...START)*1.05;
+  cc.strokeStyle='#9ca3af';cc.fillStyle='#6b7280';cc.font='16px system-ui';cc.lineWidth=1;
+  cc.beginPath();cc.moveTo(m,10);cc.lineTo(m,H-m);cc.lineTo(W-10,H-m);cc.stroke();
+  cc.fillText('0',m-14,H-m+18);cc.fillText(ymax.toFixed(1),6,22);cc.fillText(String(N),W-40,H-m+18);cc.fillText('iteration',W/2-30,H-8);
+  algos.forEach(a=>{cc.strokeStyle=a.c;cc.lineWidth=3;cc.beginPath();
+    a.h.forEach((p,k)=>{const X=m+(W-m-10)*k/N,Y=H-m-(H-m-10)*p[2]/ymax;k?cc.lineTo(X,Y):cc.moveTo(X,Y);});cc.stroke();});
+}
+const draw=()=>{drawS();drawL();info();};
+// ---- animation
+let raf=0;
+let last=0,acc=0;
+function tick(t){
+  acc+=Math.min(100,t-last)*SPS/1000;last=t;
+  const n=Math.floor(acc);acc-=n;
+  algos.forEach(a=>{
+    for(let k=0;k<n&&a.run;k++){const g=G(...a.p);a.p=a.step(a.s,a.p,g,a.P);
+      a.h.push([a.p[0],a.p[1],L(...a.p)]);
+      if(a.h.length>N||Math.abs(a.p[0])>R||Math.abs(a.p[1])>R||!isFinite(a.p[0]+a.p[1]))a.run=false;}
+  });
+  draw();
+  raf=algos.some(a=>a.run)?requestAnimationFrame(tick):0;
+}
+const kick=()=>{if(!raf){last=performance.now();acc=0;raf=requestAnimationFrame(tick);}};
+$('optN').oninput=e=>{const v=parseInt(e.target.value);if(v>0){N=v;draw();}};
+$('optV').oninput=e=>{const v=parseFloat(e.target.value);if(v>0)SPS=v;};
+root.querySelectorAll('.opt-hp input').forEach(inp=>inp.oninput=()=>{
+  const v=parseFloat(inp.value);if(isFinite(v))algos[+inp.dataset.i].P[inp.dataset.k]=v;});
+root.querySelectorAll('.opt-card button').forEach(b=>b.onclick=()=>{const a=algos[+b.dataset.i];reset(a);a.run=true;kick();});
+$('optAll').onclick=()=>{algos.forEach(a=>{reset(a);a.run=true;});kick();};
+$('optRst').onclick=()=>{algos.forEach(reset);draw();};
+// ---- rotate by dragging
+let drag=null;
+cs.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];cs.setPointerCapture(e.pointerId);});
+cs.addEventListener('pointerup',()=>drag=null);
+cs.addEventListener('pointermove',e=>{if(!drag)return;
+  yaw+=(e.clientX-drag[0])*0.01;pit=Math.max(0.2,Math.min(1.4,pit+(e.clientY-drag[1])*0.01));
+  drag=[e.clientX,e.clientY];draw();});
+draw();
+})();
+</script>

@@ -1,0 +1,132 @@
+<!-- MLP step-by-step widget. Self-contained: no external libs. -->
+<style>
+.mlp{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#1f2937;max-width:1000px;margin:auto;font-size:18px}
+.mlp *{box-sizing:border-box}
+.mlp-main{display:flex;gap:14px;flex-wrap:wrap}
+.mlp-panel{flex:1 1 380px;border:1px solid #e5e7eb;border-radius:12px;padding:12px;background:#fff;min-height:330px}
+.mlp-title{font-weight:700;font-size:1.05em;margin-bottom:10px}
+.mlp-eq{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;margin:14px 0}
+.mlp-op{font-size:1.4em;font-weight:700;color:#6b7280}
+.mlp-m{text-align:center}
+.mlp-lab{font-weight:700;font-size:.95em}
+.mlp-dim{font-size:.65em;color:#6b7280}
+.mlp-g{display:grid;gap:2px;padding:4px;border-left:3px solid #374151;border-right:3px solid #374151;border-radius:4px}
+.mlp-c{width:34px;height:28px;line-height:28px;font-size:.8em;background:#f3f4f6;border-radius:3px}
+.mlp-m.x .mlp-c{background:#dcfce7}.mlp-m.w .mlp-c{background:#dbeafe}
+.mlp-m.z .mlp-c{background:#fef3c7}.mlp-m.y .mlp-c{background:#ede9fe}
+.mlp-c.hl{outline:2px solid #f59e0b;background:#fde68a!important;font-weight:700}
+.mlp-c.zero{color:#9ca3af}
+.mlp-cap{text-align:center;font-size:.85em;background:#f9fafb;border-radius:8px;padding:6px;margin-top:6px;font-family:ui-monospace,monospace}
+.mlp-ctl{display:flex;align-items:center;gap:10px;margin-top:12px;justify-content:center}
+.mlp-ctl button{font-size:.9em;padding:6px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer}
+.mlp-ctl button:disabled{background:#cbd5e1;cursor:default}
+.mlp-ctl input{flex:1;max-width:360px}
+.mlp-st{min-width:80px;text-align:center;font-size:.85em;color:#6b7280}
+.mlp svg{width:100%;height:auto}
+.mlp .e{stroke:#cbd5e1;stroke-width:1.2}
+.mlp .e.on{stroke:#f59e0b;stroke-width:2.5;stroke-dasharray:7 5;animation:mlpf .7s linear infinite}
+.mlp .e.dim{stroke:#eceff3}
+@keyframes mlpf{to{stroke-dashoffset:-12}}
+.mlp .n{fill:#fff;stroke:#94a3b8;stroke-width:2}
+.mlp .n.act{fill:#fef3c7;stroke:#f59e0b}
+.mlp .n.sel{stroke:#dc2626;stroke-width:4}
+.mlp .n.off{fill:#f3f4f6;stroke:#d1d5db}
+.mlp .nv{font-size:14px;text-anchor:middle;dominant-baseline:central;pointer-events:none;font-weight:600}
+.mlp .ll{font-size:13px;text-anchor:middle;fill:#6b7280}
+.mlp .wl{font-size:11px;fill:#b45309;font-weight:700;text-anchor:middle}
+</style>
+
+<div class="mlp" id="mlpdemo">
+  <div class="mlp-main">
+    <div class="mlp-panel" id="mlpL"></div>
+    <div class="mlp-panel"><svg id="mlpR" viewBox="0 0 460 340"></svg></div>
+  </div>
+  <div class="mlp-ctl">
+    <button id="mlpP">◀ Prev</button>
+    <input id="mlpS" type="range" min="0" max="4" value="0">
+    <button id="mlpN">Next ▶</button>
+    <span class="mlp-st" id="mlpT"></span>
+  </div>
+</div>
+
+<script>
+(function(){
+const root=document.getElementById('mlpdemo');
+root.addEventListener('keydown',e=>e.stopPropagation()); // don't let arrows move reveal.js slides
+const $=id=>document.getElementById(id);
+const x=[1,2,-1];
+const W1=[[1,0,-1],[1,1,0],[-1,1,1],[0,-2,1]], b1=[0,-1,1,1];
+const W2=[[1,0,1,1],[0,1,-1,2]], b2=[0,1];
+const mv=(W,v,b)=>W.map((r,i)=>r.reduce((s,w,j)=>s+w*v[j],0)+b[i]);
+const z1=mv(W1,x,b1), h=z1.map(v=>Math.max(0,v)), z2=mv(W2,h,b2);
+const ex=z2.map(Math.exp), se=ex.reduce((a,b)=>a+b), y=ex.map(v=>v/se);
+const f=v=>Number.isInteger(v)?v:(+v.toFixed(2));
+const sizes=[3,4,2], X=[70,230,390], Y=(l,i)=>170+(i-(sizes[l]-1)/2)*72;
+const names=['Input x','Layer 1: z₁ = W₁x + b₁','Activation: h = ReLU(z₁)','Layer 2: z₂ = W₂h + b₂','Output: ŷ = softmax(z₂)'];
+let step=0, sel=0;
+
+const M=(lab,rows,dim,cls,hl)=>{
+  const c=rows[0].length;
+  return `<div class="mlp-m ${cls}"><div class="mlp-lab">${lab}</div>
+  <div class="mlp-g" style="grid-template-columns:repeat(${c},34px)">${rows.map((r,i)=>r.map(v=>
+    `<div class="mlp-c${i===hl?' hl':''}${v===0?' zero':''}">${f(v)}</div>`).join('')).join('')}</div>
+  <div class="mlp-dim">${dim}</div></div>`;};
+const V=(lab,a,dim,cls,hl)=>M(lab,a.map(v=>[v]),dim,cls,hl);
+const O=t=>`<div class="mlp-op">${t}</div>`;
+const cap=t=>`<div class="mlp-cap">${t}</div>`;
+
+function left(){
+  const j=sel%(step===3?2:4); let eq='', c='';
+  if(step===0){eq=V('x',x,'ℝ³','x'); c='x ∈ ℝ³';}
+  if(step===1){eq=M('W₁',W1,'4×3','w',j)+O('×')+V('x',x,'3','x')+O('+')+V('b₁',b1,'4','z')+O('=')+V('z₁',z1,'4','z',j);
+    c=`z₁[${j+1}] = ${W1[j].map((w,i)=>`${w}·${x[i]}`).join(' + ')} + ${b1[j]} = ${z1[j]}`;}
+  if(step===2){eq=V('z₁',z1,'4','z')+O('→ ReLU →')+V('h',h,'4','x'); c='h = max(0, z₁)';}
+  if(step===3){eq=M('W₂',W2,'2×4','w',j)+O('×')+V('h',h,'4','x')+O('+')+V('b₂',b2,'2','z')+O('=')+V('z₂',z2,'2','z',j);
+    c=`z₂[${j+1}] = ${W2[j].map((w,i)=>`${w}·${h[i]}`).join(' + ')} + ${b2[j]} = ${z2[j]}`;}
+  if(step===4){eq=V('z₂',z2,'2','z')+O('→ softmax →')+V('ŷ',y,'2','y'); c='ŷᵢ = eᶻⁱ / Σ eᶻʲ  (sums to 1)';}
+  $('mlpL').innerHTML=`<div class="mlp-title">${names[step]}</div><div class="mlp-eq">${eq}</div>${cap(c)}`;
+}
+
+function right(){
+  const actL=[0,1,1,2,2][step], comp=step===1?0:step===3?1:-1;
+  const vals=[x, step===1?z1:h, step===3?z2:step===4?y:null];
+  const showH=step>=1;
+  let s='';
+  [0,1].forEach(l=>{
+    const on=comp===l, tj=sel%sizes[l+1];
+    for(let i=0;i<sizes[l];i++)for(let j=0;j<sizes[l+1];j++){
+      const k='e'+(on?(j===tj?' on':' dim'):'');
+      s+=`<line class="${k}" x1="${X[l]}" y1="${Y(l,i)}" x2="${X[l+1]}" y2="${Y(l+1,j)}"/>`;
+      if(on&&j===tj){const W=l?W2:W1;
+        s+=`<text class="wl" x="${X[l]+(X[l+1]-X[l])*.3}" y="${Y(l,i)+(Y(l+1,j)-Y(l,i))*.3-4}">${W[j][i]}</text>`;}
+    }
+  });
+  for(let l=0;l<3;l++)for(let i=0;i<sizes[l];i++){
+    const v=vals[l]?vals[l][i]:null;
+    let k='n'+(actL===l?' act':'');
+    if(comp===l-1&&l>0&&i===sel%sizes[l])k+=' sel';
+    if(l===1&&step>=2&&h[i]===0)k+=' off';
+    s+=`<circle class="${k}" data-l="${l}" data-i="${i}" cx="${X[l]}" cy="${Y(l,i)}" r="24" style="cursor:${l>0?'pointer':'default'}"/>`;
+    if(v!==null&&(l!==1||showH))s+=`<text class="nv" x="${X[l]}" y="${Y(l,i)}">${f(v)}</text>`;
+  }
+  ['Input','Hidden','Output'].forEach((t,l)=>s+=`<text class="ll" x="${X[l]}" y="326">${t}</text>`);
+  $('mlpR').innerHTML=s;
+}
+
+function render(){
+  left(); right();
+  $('mlpS').value=step; $('mlpT').textContent=`Step ${step+1} / 5`;
+  $('mlpP').disabled=step===0; $('mlpN').disabled=step===4;
+}
+const go=n=>{step=Math.max(0,Math.min(4,n));render();};
+$('mlpP').onclick=()=>go(step-1);
+$('mlpN').onclick=()=>go(step+1);
+$('mlpS').oninput=e=>go(+e.target.value);
+$('mlpR').addEventListener('click',e=>{
+  const t=e.target; if(!t.dataset||t.dataset.l===undefined)return;
+  const l=+t.dataset.l;
+  if((l===1&&step===1)||(l===2&&step===3)){sel=+t.dataset.i;render();}
+});
+render();
+})();
+</script>
